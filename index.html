@@ -2877,6 +2877,75 @@ function getBox8NewRunProgress() {
     };
 }
 
+function startNewBox8OldRun(migrateToday = false) {
+    const today = new Date().toDateString();
+    const cards = state.box8.filter(c => c.box6Section === 'old');
+    const run = {
+        id: Date.now().toString() + '-' + Math.random().toString(36).slice(2),
+        date: today,
+        active: true,
+        target: Math.min(200, cards.length),
+        done: 0
+    };
+    if (migrateToday) {
+        cards.filter(c => c.box8OldLastAskedDate === today)
+            .slice(0, run.target)
+            .forEach(c => {
+                c.box8OldRunId = run.id;
+                run.done++;
+            });
+    }
+    state.box8OldRun = run;
+    return run;
+}
+
+function ensureBox8OldRun(restartCompleted = false) {
+    const today = new Date().toDateString();
+    let run = state.box8OldRun;
+    if (!run || !run.id) {
+        run = startNewBox8OldRun(true);
+    } else if (run.date !== today) {
+        run = startNewBox8OldRun();
+    }
+    if (restartCompleted && (!run.active || run.done >= run.target ||
+        !state.box8.some(c => c.box6Section === 'old' && c.box8OldRunId !== run.id))) {
+        run = startNewBox8OldRun();
+    }
+    return run;
+}
+
+function getBox8OldRunProgress() {
+    const today = new Date().toDateString();
+    const run = state.box8OldRun;
+    const cards = state.box8.filter(c => c.box6Section === 'old');
+    if (run && run.id && run.date === today) {
+        return { done: run.done, total: run.target };
+    }
+    const total = Math.min(200, cards.length);
+    return {
+        done: !run ? Math.min(total, cards.filter(c => c.box8OldLastAskedDate === today).length) : 0,
+        total
+    };
+}
+
+function getBox8OldRunCards(cards, run) {
+    if (!run.active) return [];
+    return cards.filter(c => c.box8OldRunId !== run.id)
+        .sort((a, b) => {
+            const lastAsked = c => c.box8OldLastAskedAt ||
+                (c.box8OldLastAskedDate ? Date.parse(c.box8OldLastAskedDate) || 0 : 0);
+            return lastAsked(a) - lastAsked(b);
+        })
+        .slice(0, Math.max(0, run.target - run.done));
+}
+
+function markBox8OldRunAnswer(card, run) {
+    if (run.active && run.done < run.target && card.box8OldRunId !== run.id) {
+        card.box8OldRunId = run.id;
+        run.done++;
+    }
+}
+
 
 
 let sessionQueue = [];
@@ -3139,6 +3208,8 @@ function selectBox6Section(section) {
 
             startNewBox8NewRun();
         }
+    } else {
+        ensureBox8OldRun(true);
     }
 
     box8RunStarted =
@@ -3381,34 +3452,14 @@ function updateBox6DailyDisplay() {
         let newTotal =
             newProgress.total;
 
-        let oldTotal =
-            getBox6SectionCount(
-                'old'
-            );
-
-        let oldDailyTarget =
-            Math.min(
-                200,
-                oldTotal
-            );
-
-        let today =
-            new Date()
-                .toDateString();
-
-        let oldAskedToday =
-            state.box8.filter(
-                c =>
-                    c.box6Section === 'old'
-                    &&
-                    c.box8OldLastAskedDate === today
-            ).length;
-
-        state.box6Daily.oldCount =
-            oldAskedToday;
+        const oldProgress = getBox8OldRunProgress();
+        const today = new Date().toDateString();
+        state.box6Daily.oldCount = state.box8.filter(
+            c => c.box6Section === 'old' && c.box8OldLastAskedDate === today
+        ).length;
 
         el.innerText =
-            `TODAY · LTR: ${Math.min(newProgress.done, newTotal)}/${newTotal} · LTS: ${oldAskedToday}/${oldDailyTarget}`;
+            `TODAY · LTR: ${Math.min(newProgress.done, newTotal)}/${newTotal} · LTS: ${oldProgress.done}/${oldProgress.total}`;
     }
 }
 
@@ -5054,31 +5105,12 @@ function showBox8RunComplete() {
         selectedBox6Section === 'old'
     ) {
 
-        let oldTotal =
-            getBox6SectionCount(
-                'old'
-            );
-
-        let dailyTarget =
-            Math.min(
-                200,
-                oldTotal
-            );
-
-        let today =
-            new Date()
-                .toDateString();
-
-        let askedToday =
-            state.box8.filter(
-                c =>
-                    c.box6Section === 'old'
-                    &&
-                    c.box8OldLastAskedDate === today
-            ).length;
-
+        const run = state.box8OldRun;
+        const progress = getBox8OldRunProgress();
+        if (run) run.active = false;
+        localStorage.setItem('hsk_data', JSON.stringify(state));
         completionText =
-            `Tagesdurchlauf abgeschlossen. Heute wurden ${askedToday} von ${dailyTarget} Old-Vokabeln abgefragt.`;
+            `Durchlauf abgeschlossen. ${progress.done} von ${progress.total} Stable-Vokabeln wurden abgefragt. Wähle LONG-TERM · STABLE erneut, um eine neue Runde zu starten.`;
 
     } else {
 
@@ -5148,6 +5180,14 @@ function next() {
         return;
     }
 
+    if (selectedBoxFilter === 8 && selectedBox6Section === 'old' &&
+        state.box8OldRun && state.box8OldRun.date !== new Date().toDateString()) {
+        startNewBox8OldRun();
+        sessionQueue = [];
+        box8RunStarted = false;
+        box8RunTotal = 0;
+    }
+
     if (
         selectedBoxFilter === 8
         &&
@@ -5205,8 +5245,13 @@ function next() {
 
         } else {
 
-            showBox8RunComplete();
-            return;
+            const run = ensureBox8OldRun();
+            if (run.done >= run.target || !run.active ||
+                getBox8OldRunCards(state.box8.filter(c => c.box6Section === 'old'), run).length === 0) {
+                showBox8RunComplete();
+                return;
+            }
+            box8RunStarted = false;
         }
     }
 
@@ -5249,64 +5294,8 @@ function next() {
                 selectedBox6Section === 'old'
             ) {
 
-                let today =
-                    new Date()
-                        .toDateString();
-
-                let alreadyAskedToday =
-                    cards.filter(
-                        c =>
-                            c.box8OldLastAskedDate === today
-                    ).length;
-
-                let dailyTarget =
-                    Math.min(
-                        200,
-                        cards.length
-                    );
-
-                let remainingToday =
-                    Math.max(
-                        0,
-                        dailyTarget
-                        -
-                        alreadyAskedToday
-                    );
-
-                cards =
-                    cards
-                    .filter(
-                        c =>
-                            c.box8OldLastAskedDate !== today
-                    )
-                    .sort(
-                        (a, b) => {
-
-                            let dateA =
-                                a.box8OldLastAskedDate
-                                ?
-                                new Date(
-                                    a.box8OldLastAskedDate
-                                ).getTime()
-                                :
-                                0;
-
-                            let dateB =
-                                b.box8OldLastAskedDate
-                                ?
-                                new Date(
-                                    b.box8OldLastAskedDate
-                                ).getTime()
-                                :
-                                0;
-
-                            return dateA - dateB;
-                        }
-                    )
-                    .slice(
-                        0,
-                        remainingToday
-                    );
+                const run = ensureBox8OldRun();
+                cards = getBox8OldRunCards(cards, run);
 
             } else {
 
@@ -5353,7 +5342,7 @@ function next() {
                     'new'
                 )
                 :
-                cards.length;
+                getBox8OldRunProgress().total;
 
             cards
                 .forEach(
@@ -5552,44 +5541,9 @@ function next() {
                 }
             }
 
-            if (
-                selectedBoxFilter === 8
-                &&
-                selectedBox6Section === 'old'
-            ) {
-
-                let oldTotal =
-                    getBox6SectionCount(
-                        'old'
-                    );
-
-                let dailyTarget =
-                    Math.min(
-                        200,
-                        oldTotal
-                    );
-
-                let today =
-                    new Date()
-                        .toDateString();
-
-                let askedToday =
-                    state.box8.filter(
-                        c =>
-                            c.box6Section === 'old'
-                            &&
-                            c.box8OldLastAskedDate === today
-                    ).length;
-
-                if (
-                    dailyTarget > 0
-                    &&
-                    askedToday >= dailyTarget
-                ) {
-
-                    box8RunTotal =
-                        dailyTarget;
-
+            if (selectedBoxFilter === 8 && selectedBox6Section === 'old') {
+                const run = state.box8OldRun;
+                if (run && run.target > 0) {
                     showBox8RunComplete();
                     return;
                 }
@@ -6671,6 +6625,20 @@ function move(step) {
                 state.box8NewRun.id;
         }
 
+        if (countedKey === 'old') {
+            currentCard.box8OldLastAskedDate = today;
+            currentCard.box8OldLastAskedAt = Date.now();
+
+            if (selectedBoxFilter === 8 && selectedBox6Section === 'old') {
+                if (state.box8OldRun && state.box8OldRun.date !== today) {
+                    sessionQueue = [];
+                    box8RunStarted = false;
+                    box8RunTotal = 0;
+                }
+                markBox8OldRunAnswer(currentCard, ensureBox8OldRun());
+            }
+        }
+
         if (
             currentCard.box8DailyCountedDate !== today
             ||
@@ -6689,7 +6657,6 @@ function move(step) {
 
                 currentCard.box8OldLastAskedDate =
                     today;
-            }
 
             currentCard.box8DailyCountedDate =
                 today;
