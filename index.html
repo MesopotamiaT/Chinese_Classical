@@ -6,7 +6,7 @@
 
     <script>
         (() => {
-            const appVersion = '20261212-lts-rounds-v11';
+            const appVersion = '20261231-card-audio-v12';
             const url = new URL(window.location.href);
 
             if (url.searchParams.get('v') !== appVersion) {
@@ -1910,6 +1910,65 @@
             letter-spacing: 0.07em;
         }
 
+        .audio-tools {
+            position: relative;
+            display: flex;
+            min-width: 0;
+            padding: 0;
+            overflow: hidden;
+        }
+
+        .audio-tools button,
+        #speech-rate {
+            min-width: 0;
+            padding: 0;
+            border: 0;
+            background: transparent;
+            color: inherit;
+            font: inherit;
+            cursor: pointer;
+        }
+
+        .audio-tools button {
+            flex: 1;
+            font-size: clamp(10px, 3.2vw, 1em);
+        }
+
+        #speech-rate {
+            -webkit-appearance: none;
+            appearance: none;
+            width: clamp(44px, 13.5vw, 58px);
+            padding-right: 11px;
+            border-left: 1px solid var(--border-strong);
+            color: var(--primary);
+            font-size: clamp(10px, 2.9vw, 0.73rem);
+            text-align: center;
+            text-align-last: center;
+        }
+
+        .audio-tools::after {
+            content: "";
+            position: absolute;
+            right: 6px;
+            top: 50%;
+            width: 5px;
+            height: 5px;
+            border: solid var(--primary);
+            border-width: 0 1.5px 1.5px 0;
+            transform: translateY(-70%) rotate(45deg);
+            pointer-events: none;
+        }
+
+        #speech-rate option {
+            color: var(--text-main);
+            background: var(--surface);
+        }
+
+        .audio-tools :focus-visible {
+            outline: 2px solid var(--primary);
+            outline-offset: -3px;
+        }
+
         .btn-grade {
             min-height: 55px;
             border: 1px solid rgba(255,255,255,0.12);
@@ -2371,12 +2430,17 @@
                 class="row-3 hidden"
             >
 
-                <button
-                    class="btn-tool"
-                    onclick="speak()"
-                >
-                    AUDIO
-                </button>
+                <div class="btn-tool audio-tools">
+                    <button type="button" onclick="speak()">AUDIO</button>
+                    <select id="speech-rate" aria-label="Vorlesegeschwindigkeit"
+                            title="Vorlesegeschwindigkeit">
+                        <option value="0.5">0,5×</option>
+                        <option value="0.75">0,75×</option>
+                        <option value="1" selected>1×</option>
+                        <option value="1.25">1,25×</option>
+                        <option value="1.5">1,5×</option>
+                    </select>
+                </div>
 
                 <button
                     class="btn-tool"
@@ -3960,6 +4024,8 @@ function toggleDictMode() {
 
     if (dictMode) {
 
+        stopSpeech();
+
         btn.style.backgroundColor =
             "var(--primary)";
 
@@ -5176,6 +5242,8 @@ function showBox8RunComplete() {
 
 function next() {
 
+    stopSpeech();
+
     if (dictMode) {
         return;
     }
@@ -6296,6 +6364,8 @@ function flip() {
         )
         .classList
         .remove('hidden');
+
+    speak();
 }
 
 
@@ -6305,6 +6375,7 @@ function retryCurrentWordWriting() {
         return;
     }
 
+    stopSpeech();
 
     let hCount =
         countHanzi(
@@ -7152,32 +7223,44 @@ function clearCanvas() {
 }
 
 
-function speak() {
+const speechRate = document.getElementById('speech-rate');
+const speechRateKey = 'hsk_speech_rate';
 
-    if (!currentCard) {
+try {
+    speechRate.value = localStorage.getItem(speechRateKey) || '1';
+    if (!speechRate.value) speechRate.value = '1';
+} catch {
+    // Ohne lokalen Speicher gilt das gewählte Tempo für diese Sitzung.
+}
+
+speechRate.addEventListener('change', () => {
+    try {
+        localStorage.setItem(speechRateKey, speechRate.value);
+    } catch {
+        // Die Auswahl bleibt auch ohne Speicherung aktiv.
+    }
+});
+
+
+function stopSpeech() {
+    const synth = window.speechSynthesis;
+    if (synth && (synth.speaking || synth.pending)) {
+        synth.cancel();
+    }
+}
+
+
+function speak() {
+    if (!currentCard || !currentCard.hz || !window.speechSynthesis ||
+        !window.SpeechSynthesisUtterance) {
         return;
     }
 
-
-    window
-        .speechSynthesis
-        .cancel();
-
-
-    const u =
-
-        new SpeechSynthesisUtterance(
-            currentCard.hz
-        );
-
-
-    u.lang =
-        'zh-CN';
-
-
-    window
-        .speechSynthesis
-        .speak(u);
+    stopSpeech();
+    const u = new SpeechSynthesisUtterance(currentCard.hz);
+    u.lang = 'zh-CN';
+    u.rate = Number(speechRate.value);
+    window.speechSynthesis.speak(u);
 }
 
 
