@@ -6,12 +6,14 @@
 
     <script>
         (() => {
-            const appVersion = '20261231-card-audio-v12';
+            const appVersion = '20270102-sound-choice-v13';
             const url = new URL(window.location.href);
 
             if (url.searchParams.get('v') !== appVersion) {
                 url.searchParams.set('v', appVersion);
                 window.location.replace(url.toString());
+            } else {
+                document.addEventListener('DOMContentLoaded', () => askForSound(), { once: true });
             }
         })();
     </script>
@@ -2042,7 +2044,8 @@
             }
         }
 
-        .modal-overlay {
+        .modal-overlay,
+        #sound-dialog::backdrop {
             background:
                 rgba(8,12,20,0.58);
             backdrop-filter: blur(18px) saturate(115%);
@@ -2077,6 +2080,20 @@
 
         .modal-content h3 {
             letter-spacing: 0.075em !important;
+        }
+
+        #sound-dialog:not([open]) {
+            display: none;
+        }
+
+        #sound-dialog {
+            width: min(360px, calc(100% - 36px));
+            color: var(--text-main);
+        }
+
+        #sound-question {
+            margin: 0 0 18px;
+            text-align: center;
         }
 
         #box6-stats-summary {
@@ -2431,7 +2448,7 @@
             >
 
                 <div class="btn-tool audio-tools">
-                    <button type="button" onclick="speak()">AUDIO</button>
+                    <button type="button" id="btn-audio" onclick="speak()">AUDIO</button>
                     <select id="speech-rate" aria-label="Vorlesegeschwindigkeit"
                             title="Vorlesegeschwindigkeit">
                         <option value="0.5">0,5×</option>
@@ -2511,6 +2528,14 @@
     </div>
 
 </div>
+
+<dialog id="sound-dialog" class="modal-content" aria-labelledby="sound-question">
+    <h3 id="sound-question">Sound aktivieren?</h3>
+    <form method="dialog" class="row-2">
+        <button class="btn-secondary btn-medium" value="off">Nein</button>
+        <button class="btn-primary btn-medium" value="on">Ja</button>
+    </form>
+</dialog>
 
 <div id="exampleModal" class="modal-overlay hidden">
 
@@ -7225,6 +7250,7 @@ function clearCanvas() {
 
 const speechRate = document.getElementById('speech-rate');
 const speechRateKey = 'hsk_speech_rate';
+let soundEnabled = false;
 
 try {
     speechRate.value = localStorage.getItem(speechRateKey) || '1';
@@ -7242,6 +7268,27 @@ speechRate.addEventListener('change', () => {
 });
 
 
+function askForSound() {
+    const dialog = document.getElementById('sound-dialog');
+
+    function setSound(enabled) {
+        soundEnabled = enabled;
+        document.getElementById('btn-audio').disabled = !enabled;
+        speechRate.disabled = !enabled;
+    }
+
+    if (typeof dialog.showModal !== 'function') {
+        setSound(window.confirm('Sound aktivieren?'));
+        return;
+    }
+
+    dialog.addEventListener('close', () => {
+        setSound(dialog.returnValue === 'on');
+    }, { once: true });
+    dialog.showModal();
+}
+
+
 function stopSpeech() {
     const synth = window.speechSynthesis;
     if (synth && (synth.speaking || synth.pending)) {
@@ -7251,7 +7298,7 @@ function stopSpeech() {
 
 
 function speak() {
-    if (!currentCard || !currentCard.hz || !window.speechSynthesis ||
+    if (!soundEnabled || !currentCard || !currentCard.hz || !window.speechSynthesis ||
         !window.SpeechSynthesisUtterance) {
         return;
     }
